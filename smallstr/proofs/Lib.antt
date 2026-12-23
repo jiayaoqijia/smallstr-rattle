@@ -1,0 +1,19 @@
+-- Copyright 2026 The smallstr-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+from RattleGenerated.Prelude use ThisTarget
+mod proofs ⦃this_target : ThisTarget⦄ where
+
+pub mod Text
+
+from Rattle.core.specs.Lemmas.Auto use auto
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+pub from Rattle.smallstr.crate.proofs.Text use
+    char_range-prove, impl-SmallString-N-as_str-from_utf8_unchecked-requires,
+    impl-SmallString-N-from_buf-invariant_of-result, impl-SmallString-N-from_str-invariant_of-result,
+    impl-SmallString-N-from_string-invariant_of-result, impl-SmallString-N-insert_str-replace_between-requires,
+    impl-SmallString-N-into_string-returns, impl-SmallString-N-pop-invariant_of-self, impl-SmallString-N-pop-returns,
+    impl-SmallString-N-push-invariant_of-self, impl-SmallString-N-push_str-invariant_of-self,
+    impl-SmallString-N-remove-returns, impl-SmallString-N-replace_between-invariant_of-self,
+    impl-SmallString-N-replace_between-returns, impl-SmallString-N-truncate-invariant_of-self
+pub ruleset default_tactic = (auto, equal_clones)

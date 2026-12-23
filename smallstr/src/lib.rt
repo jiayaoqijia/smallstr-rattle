@@ -1,0 +1,301 @@
+// Copyright 2026 The smallstr-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! A string that keeps up to `N` bytes in place, and uses the heap only when it has more, with the interface of the
+//! Rust crate `smallstr`.
+//!
+//! `SmallString<N>` does what `SmallString<[u8; N]>` of the crate does: it is a `SmallVec<u8, N>` whose bytes are
+//! always UTF-8. A contract sees the list of its bytes, as it does for a `String`.
+
+#![targets("x86_64-linux")]
+#![total]
+
+ghost { from Rattle.core.specs.Text.Str use is_utf8, IsBoundary, IsRange };
+ghost { from Rattle.core.specs.Text.Utf8 use IsUtf8, IsFirst, IsLast, Takes, encode };
+
+mod traits;
+
+use core::marker::Model;
+use core::str::{self, Utf8Error};
+use smallvec::SmallVec;
+use std::string::String;
+use std::vec::Vec;
+
+#[derive(Drop)]
+pub struct SmallString<const N: usize> {
+    bytes: SmallVec<u8, N>,
+    ghost valid: { is_utf8 bytes ≡ true },
+}
+
+impl<const N: usize> Model for SmallString<N> {
+    ghost Value = { List ℕ };
+    ghost SmallString = { λ bytes. bytes };
+}
+
+/// A buffer that isn't UTF-8, given back with the reason.
+#[derive(Drop)]
+pub struct FromUtf8Error<const N: usize> {
+    buf: [u8; N],
+    error: Utf8Error,
+}
+
+impl<const N: usize> FromUtf8Error<N> {
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now.buf }
+    {
+        &self.buf
+    }
+
+    pub fn into_buf(self) -> [u8; N]
+        ensures { result ≡ self.buf }
+    {
+        self.buf
+    }
+
+    pub fn utf8_error(&self) -> Utf8Error {
+        self.error
+    }
+}
+
+impl<const N: usize> SmallString<N> {
+    #[inline]
+    pub fn new() -> SmallString<N>
+        ensures { result ≡ [] }
+    {
+        SmallString { bytes: SmallVec::new() }
+    }
+
+    /// It stays in place if `N` is enough.
+    #[inline]
+    pub fn with_capacity(n: usize) -> SmallString<N>
+        ensures { result ≡ [] }
+    {
+        SmallString { bytes: SmallVec::with_capacity(n) }
+    }
+
+    /// A copy of the text.
+    #[inline]
+    pub fn from_str(s: &str) -> SmallString<N>
+        ensures { result ≡ s.now }
+    {
+        let text = s.as_bytes();
+        SmallString { bytes: SmallVec::from_slice(text) }
+    }
+
+    /// The string's bytes, where they are: on the heap.
+    #[inline]
+    pub fn from_string(s: String) -> SmallString<N>
+        ensures { result ≡ s }
+    {
+        s.as_bytes();
+        SmallString { bytes: SmallVec::from_vec(s.into_bytes()) }
+    }
+
+    /// All `N` bytes in place, if they are UTF-8.
+    pub fn from_buf(buf: [u8; N]) -> Result<SmallString<N>, FromUtf8Error<N>>
+        ensures { elim result [ Ok text ↦ IsUtf8 buf × (text ≡ buf) | Err error ↦ ¬ (IsUtf8 buf) × (error.buf ≡ buf) ] }
+    {
+        match str::from_utf8(&buf) {
+            Ok(_) => Ok(SmallString { bytes: SmallVec::from_buf(buf) }),
+            Err(error) => Err(FromUtf8Error { buf, error }),
+        }
+    }
+
+    /// How many bytes fit in place.
+    #[inline]
+    pub fn inline_size(&self) -> usize
+        ensures { result ≡ N }
+    {
+        N
+    }
+
+    #[inline]
+    pub fn len(&self) -> usize
+        ensures { result ≡ length self.now }
+    {
+        self.bytes.len()
+    }
+
+    #[inline]
+    pub fn is_empty(&self) -> bool
+        ensures { result ≡ eqb (length self.now) 0 }
+    {
+        self.bytes.is_empty()
+    }
+
+    /// How many bytes fit before it needs more memory.
+    #[inline]
+    pub fn capacity(&self) -> usize
+        ensures { length self.now ≤ result }
+    {
+        self.bytes.capacity()
+    }
+
+    /// Whether its bytes are on the heap.
+    #[inline]
+    pub fn spilled(&self) -> bool
+        ensures { N < length self.now → result ≡ true }
+    {
+        self.bytes.spilled()
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str
+        ensures { result.now ≡ self.now }
+        ensures is_utf8 { is_utf8 self.now ≡ true }
+    {
+        unsafe { str::from_utf8_unchecked(self.bytes.as_slice()) }
+    }
+
+    #[inline]
+    pub fn as_bytes(&self) -> &[u8]
+        ensures { result.now ≡ self.now }
+    {
+        self.bytes.as_slice()
+    }
+
+    #[inline]
+    pub fn push(&mut self, ch: char)
+        ensures { self.new ≡ self.old ++ encode ch }
+    {
+        if (ch as u32) < 0x80 {
+            self.bytes.push(ch as u8);
+        } else {
+            self.push_str(ch.encode_utf8(&mut [0; 4]));
+        }
+    }
+
+    #[inline]
+    pub fn push_str(&mut self, s: &str)
+        ensures { self.new ≡ self.old ++ s.now }
+    {
+        let text = s.as_bytes();
+        self.bytes.extend_from_slice(text);
+    }
+
+    /// The last character, which it no longer has.
+    pub fn pop(&mut self) -> Option<char>
+        ensures { Takes IsLast self.old result self.new }
+    {
+        let mut chars = self.as_str().chars();
+        let last = chars.next_back();
+        let len = chars.as_str().as_bytes().len();
+        self.bytes.truncate(len);
+        last
+    }
+
+    #[inline]
+    pub fn reserve(&mut self, additional: usize)
+        ensures { self.new ≡ self.old }
+    {
+        self.bytes.reserve(additional);
+    }
+
+    /// As in the crate, the same as `reserve`.
+    #[inline]
+    pub fn reserve_exact(&mut self, additional: usize)
+        ensures { self.new ≡ self.old }
+    {
+        self.bytes.reserve(additional);
+    }
+
+    /// Moves the bytes back in place if they fit.
+    #[inline]
+    pub fn shrink_to_fit(&mut self)
+        ensures { self.new ≡ self.old }
+    {
+        self.bytes.shrink_to_fit();
+    }
+
+    /// The first `len` bytes. As in the crate, `len` has to be at a boundary of a character within the string.
+    pub fn truncate(&mut self, len: usize)
+        ensures { self.new ≡ take len self.old }
+        panics_only_if { ¬ (IsBoundary self.old len) }
+    {
+        self.as_str().split_at(len);
+        self.bytes.truncate(len);
+    }
+
+    #[inline]
+    pub fn clear(&mut self)
+        ensures { self.new ≡ [] }
+    {
+        self.bytes.clear();
+    }
+
+    /// The character at `idx`, which it no longer has.
+    pub fn remove(&mut self, idx: usize) -> char
+        ensures {
+            (rest : List ℕ)
+            × IsFirst (drop idx self.old) result rest
+            × (self.new ≡ take idx self.old ++ rest)
+        }
+        panics_only_if { ¬ (IsBoundary self.old idx) ⊎ (idx ≡ length self.old) }
+    {
+        let (removed, end) = char_range(self.as_str(), idx);
+        self.replace_between(idx, end, b"");
+        removed
+    }
+
+    pub fn insert(&mut self, idx: usize, ch: char)
+        ensures { self.new ≡ (take idx self.old ++ encode ch) ++ drop idx self.old }
+        panics_only_if { ¬ (IsBoundary self.old idx) }
+    {
+        self.insert_str(idx, ch.encode_utf8(&mut [0; 4]))
+    }
+
+    pub fn insert_str(&mut self, idx: usize, s: &str)
+        ensures { self.new ≡ (take idx self.old ++ s.now) ++ drop idx self.old }
+        panics_only_if { ¬ (IsBoundary self.old idx) }
+    {
+        self.as_str().split_at(idx);
+        let text = s.as_bytes();
+        self.replace_between(idx, idx, text);
+    }
+
+    /// Puts `text` for the bytes from `start` to `end`.
+    fn replace_between(&mut self, start: usize, end: usize, text: &[u8])
+        requires { IsRange self.old start end × (is_utf8 text.now ≡ true) }
+        ensures { self.new ≡ (take start self.old ++ text.now) ++ drop end self.old }
+    {
+        let tail = self.bytes.split_off(end);
+        self.bytes.truncate(start);
+        self.bytes.extend_from_slice(text);
+        self.bytes.extend_from_slice(tail.as_slice());
+    }
+
+    /// A `String` of the same bytes.
+    pub fn into_string(self) -> String
+        ensures { result ≡ self }
+    {
+        self.as_str();
+        match String::from_utf8(self.bytes.into_vec()) {
+            Ok(text) => text,
+            Err(_) => String::new(),
+        }
+    }
+
+    /// The `N` bytes, if it has exactly `N` in place; else itself.
+    pub fn into_inner(self) -> Result<[u8; N], SmallString<N>>
+        ensures { elim result [ Ok buf ↦ buf ≡ self | Err text ↦ text ≡ self ] }
+    {
+        self.as_str();
+        match self.bytes.into_inner() {
+            Ok(buf) => Ok(buf),
+            Err(rest) => Err(SmallString { bytes: rest }),
+        }
+    }
+}
+
+/// The character at a boundary, and where it ends. From Rattle's `String`.
+fn char_range(text: &str, start: usize) -> (char, usize)
+    ensures range { IsRange text.now start result.1 }
+    ensures first { IsFirst (drop start text.now) result.0 (drop result.1 text.now) }
+    panics_only_if { ¬ (IsBoundary text.now start) ⊎ (start ≡ length text.now) }
+{
+    let mut chars = text.split_at(start).1.chars();
+    let Some(first) = chars.next() else { core::panicking::abort("cannot remove a char from the end of a string") };
+    let end = text.as_bytes().len() - chars.as_str().len();
+    prove! { IsRange text.now start end × (drop end text.now ≡ chars) };
+    (first, end)
+}

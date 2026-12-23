@@ -1,0 +1,328 @@
+// Copyright 2026 The smallstr-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+// Reads the file named on the command line, which tests/oracle wrote, runs each case on the port and compares the
+// answers and the bytes at the end. The first lines of tests/oracle say how to read it.
+
+#![targets("x86_64-linux")]
+
+use smallstr::SmallString;
+
+const HEX: &[u8; 16] = b"0123456789abcdef";
+
+fn digit(c: u8) -> u8
+    ensures { result < 16 }
+{
+    if c >= b'0' && c <= b'9' {
+        c - b'0'
+    } else if c >= b'a' && c <= b'f' {
+        c - b'a' + 10
+    } else {
+        0
+    }
+}
+
+fn ends(c: u8) -> bool {
+    c == b' ' || c == b'|' || c == b'\n' || c == b'='
+}
+
+// Past the space after a field, but not past the `|` or the end of the line.
+fn past(data: &[u8], i: usize) -> usize {
+    if i < data.len() && data[i] == b' ' { i + 1 } else { i }
+}
+
+// The hexadecimal number at `from`, and where the next field starts.
+fn number(data: &[u8], from: usize) -> (u64, usize) {
+    let mut i = from;
+    let mut value: u64 = 0;
+    while i < data.len() && !ends(data[i]) {
+        if value < 1 << 60 {
+            value = value * 16 + digit(data[i]) as u64;
+        }
+        i += 1;
+    }
+    (value, past(data, i))
+}
+
+// The bytes at `from`, two hexadecimal digits each, and where the next field starts.
+fn bytes(data: &[u8], from: usize) -> (Vec<u8>, usize) {
+    let mut out = Vec::new();
+    let mut i = from;
+    if i < data.len() && data[i] == b'-' {
+        return (out, past(data, i + 1));
+    }
+    while i < data.len() && i + 1 < data.len() && !ends(data[i]) {
+        out.push(digit(data[i]) * 16 + digit(data[i + 1]));
+        i += 2;
+    }
+    (out, past(data, i))
+}
+
+fn put_bytes(out: &mut Vec<u8>, bytes: &[u8]) {
+    if bytes.is_empty() {
+        out.push(b'-');
+    }
+    for &b in bytes {
+        out.push(HEX[(b / 16) as usize]);
+        out.push(HEX[(b % 16) as usize]);
+    }
+}
+
+fn put_number(out: &mut Vec<u8>, n: u64) {
+    let mut tmp = [0u8; 16];
+    let mut k = 0;
+    let mut r = n;
+    while k < 16 {
+        tmp[k] = HEX[(r % 16) as usize];
+        r /= 16;
+        k += 1;
+        if r == 0 {
+            break;
+        }
+    }
+    while k > 0 {
+        k -= 1;
+        if k < 16 {
+            out.push(tmp[k]);
+        }
+    }
+}
+
+fn put_dot(out: &mut Vec<u8>) {
+    out.push(b'.');
+}
+
+fn put_char(out: &mut Vec<u8>, c: Option<char>) {
+    match c {
+        Some(c) => put_number(out, c as u32 as u64),
+        None => out.push(b'-'),
+    }
+}
+
+fn put_flag(out: &mut Vec<u8>, b: bool) {
+    out.push(if b { b'1' } else { b'0' });
+}
+
+fn char_of(code: u64) -> char {
+    if code < 0x11_0000 {
+        match char::from_u32(code as u32) {
+            Some(c) => return c,
+            None => {}
+        }
+    }
+    '?'
+}
+
+// Runs the ops from `from` on a SmallString<N>, and gives what the oracle writes after the `|`.
+fn run<const N: usize>(data: &[u8], from: usize) -> Vec<u8> {
+    let mut s: SmallString<N> = SmallString::new();
+    let mut answers = Vec::new();
+    let mut i = from;
+    let mut first = true;
+    let mut moved = false;
+    while i < data.len() && data[i] != b'|' {
+        let op = data[i];
+        i = past(data, i + 1);
+        if !first {
+            answers.push(b' ');
+        }
+        first = false;
+        if op == b'u' || op == b'f' {
+            let (text, next) = bytes(data, i);
+            i = next;
+            match core::str::from_utf8(&text) {
+                Ok(t) => {
+                    if op == b'u' {
+                        s.push_str(t);
+                    } else {
+                        s = SmallString::from_str(t);
+                    }
+                    put_dot(&mut answers);
+                }
+                Err(_) => answers.push(b'?'),
+            }
+        } else if op == b'c' {
+            let (code, next) = number(data, i);
+            i = next;
+            s.push(char_of(code));
+            put_dot(&mut answers);
+        } else if op == b'p' {
+            let c = s.pop();
+            put_char(&mut answers, c);
+        } else if op == b't' {
+            let (at, next) = number(data, i);
+            i = next;
+            let at = at as usize;
+            if s.as_str().is_char_boundary(at) {
+                s.truncate(at);
+                put_dot(&mut answers);
+            } else {
+                answers.push(b'P');
+            }
+        } else if op == b'i' {
+            let (at, next) = number(data, i);
+            let (code, next) = number(data, next);
+            i = next;
+            let at = at as usize;
+            if s.as_str().is_char_boundary(at) {
+                s.insert(at, char_of(code));
+                put_dot(&mut answers);
+            } else {
+                answers.push(b'P');
+            }
+        } else if op == b'j' {
+            let (at, next) = number(data, i);
+            let (text, next) = bytes(data, next);
+            i = next;
+            let at = at as usize;
+            match core::str::from_utf8(&text) {
+                Ok(t) => {
+                    if s.as_str().is_char_boundary(at) {
+                        s.insert_str(at, t);
+                        put_dot(&mut answers);
+                    } else {
+                        answers.push(b'P');
+                    }
+                }
+                Err(_) => answers.push(b'?'),
+            }
+        } else if op == b'r' {
+            let (at, next) = number(data, i);
+            i = next;
+            let at = at as usize;
+            if at < s.len() && s.as_str().is_char_boundary(at) {
+                let c = s.remove(at);
+                put_char(&mut answers, Some(c));
+            } else {
+                answers.push(b'P');
+            }
+        } else if op == b'x' {
+            s.clear();
+            put_dot(&mut answers);
+        } else if op == b's' {
+            s.shrink_to_fit();
+            put_dot(&mut answers);
+        } else if op == b'v' {
+            let (add, next) = number(data, i);
+            i = next;
+            s.reserve(add as usize);
+            put_dot(&mut answers);
+        } else if op == b'l' {
+            put_number(&mut answers, s.len() as u64);
+        } else if op == b'q' {
+            if moved {
+                answers.push(b'x');
+            } else {
+                put_flag(&mut answers, s.spilled());
+            }
+        } else if op == b'e' {
+            put_flag(&mut answers, s.is_empty());
+        } else if op == b'g' {
+            let t = core::mem::replace(&mut s, SmallString::new());
+            s = SmallString::from_string(t.into_string());
+            moved = true;
+            put_dot(&mut answers);
+        } else if op == b'n' {
+            let t = core::mem::replace(&mut s, SmallString::new());
+            match t.into_inner() {
+                Ok(buf) => {
+                    match SmallString::from_buf(buf) {
+                        Ok(back) => s = back,
+                        Err(_) => {}
+                    }
+                    if moved {
+                        answers.push(b'x');
+                    } else {
+                        put_flag(&mut answers, true);
+                    }
+                }
+                Err(back) => {
+                    s = back;
+                    if moved {
+                        answers.push(b'x');
+                    } else {
+                        put_flag(&mut answers, false);
+                    }
+                }
+            }
+        } else if op == b'b' {
+            let (text, next) = bytes(data, i);
+            i = next;
+            let mut buf = [0u8; N];
+            if text.len() == N {
+                buf.copy_from_slice(&text);
+            }
+            match SmallString::from_buf(buf) {
+                Ok(t) => {
+                    s = t;
+                    put_flag(&mut answers, true);
+                }
+                Err(_) => put_flag(&mut answers, false),
+            }
+        } else {
+            answers.push(b'?');
+            while i < data.len() && !ends(data[i]) {
+                i += 1;
+            }
+            i = past(data, i);
+        }
+    }
+    answers.extend_from_slice(b" = ");
+    put_bytes(&mut answers, s.as_bytes());
+    answers.push(b' ');
+    if moved {
+        answers.push(b'x');
+    } else {
+        put_flag(&mut answers, s.spilled());
+    }
+    answers
+}
+
+#[unconfined]
+fn main() {
+    let mut passed: u64 = 0;
+    let mut failed: u64 = 0;
+    let path = match std::env::args().nth(1) {
+        Some(path) => path,
+        None => {
+            println!("name the file that tests/oracle wrote");
+            std::process::exit(2);
+        }
+    };
+    let data = match std::fs::read(&path) {
+        Ok(data) => data,
+        Err(_) => {
+            println!("cannot read {}", path);
+            std::process::exit(2);
+        }
+    };
+    let mut from = 0;
+    while from < data.len() {
+        let (n, ops) = number(&data, from);
+        let got = if n == 4 { run::<4>(&data, ops) } else if n == 8 { run::<8>(&data, ops) } else { run::<0x17>(&data, ops) };
+        let mut bar = ops;
+        while bar < data.len() && data[bar] != b'|' && data[bar] != b'\n' {
+            bar += 1;
+        }
+        let begin = if bar < data.len() { bar + 1 } else { bar };
+        let mut end = begin;
+        while end < data.len() && data[end] != b'\n' {
+            end += 1;
+        }
+        if begin <= end && end <= data.len() && got.as_slice() == &data[begin..end] {
+            if passed < 1 << 60 {
+                passed += 1;
+            }
+        } else if failed < 1 << 60 {
+            failed += 1;
+            if failed < 20 {
+                println!("wrong: the case at byte {}, which the port answers {}", from, String::from_utf8_lossy(&got));
+            }
+        }
+        from = if end < data.len() { end + 1 } else { data.len() };
+    }
+    println!("vector_test: {} passed, {} failed", passed, failed);
+    if failed != 0 || passed < 2 {
+        std::process::exit(1);
+    }
+}

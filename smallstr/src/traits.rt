@@ -1,0 +1,149 @@
+// Copyright 2026 The smallstr-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! The traits that a `String` has too.
+
+use crate::SmallString;
+use std::cmp::Ordering;
+use std::convert::Infallible;
+use std::fmt::{self, Debug, Display, Formatter, Write};
+use std::hash::{Hash, Hasher};
+use std::ops::DerefStr;
+use std::str::FromStr;
+use std::string::String;
+
+impl<const N: usize> DerefStr for SmallString<N> {
+    ghost has_text = { λ it text. text ≡ it };
+
+    #[inline]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl<const N: usize> Default for SmallString<N> {
+    ghost is_default = { λ it. it ≡ [] };
+
+    #[inline]
+    fn default() -> SmallString<N> {
+        SmallString::new()
+    }
+}
+
+impl<const N: usize> Clone for SmallString<N> {
+    ghost is_clone = { specs.clone.Equal };
+    ghost exact = { specs.clone.always };
+
+    #[inline]
+    fn clone(&self) -> SmallString<N> {
+        SmallString::from_str(self.as_str())
+    }
+}
+
+impl<const N: usize> From<&str> for SmallString<N> {
+    ghost from_gives = { λ text owned. owned ≡ text.now };
+
+    #[inline]
+    fn from(text: &str) -> SmallString<N> {
+        SmallString::from_str(text)
+    }
+}
+
+impl<const N: usize> From<String> for SmallString<N> {
+    ghost from_gives = { λ text owned. owned ≡ text };
+
+    #[inline]
+    fn from(text: String) -> SmallString<N> {
+        SmallString::from_string(text)
+    }
+}
+
+impl<const N: usize> From<char> for SmallString<N> {
+    ghost from_gives = { λ character owned. owned ≡ specs.utf8.encode character };
+
+    #[inline]
+    fn from(character: char) -> SmallString<N> {
+        let mut text = SmallString::new();
+        text.push(character);
+        text
+    }
+}
+
+impl<const N: usize> FromStr for SmallString<N> {
+    type Err = Infallible;
+
+    ghost from_str_gives = { λ text result. result ≡ Ok text };
+
+    fn from_str(text: &str) -> Result<SmallString<N>, Infallible> {
+        Ok(SmallString::from_str(text))
+    }
+}
+
+impl<const N: usize> PartialEq for SmallString<N> {
+    ghost eq = { λ x y. specs.cmp.text_eq x y };
+
+    #[inline]
+    fn eq(&self, other: &SmallString<N>) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl<const N: usize> Eq for SmallString<N> {}
+
+impl<const N: usize> PartialOrd for SmallString<N> {
+    ghost partial_cmp = { λ x y. Some (specs.cmp.text_cmp x y) };
+
+    #[inline]
+    fn partial_cmp(&self, other: &SmallString<N>) -> Option<Ordering> {
+        self.as_str().partial_cmp(&other.as_str())
+    }
+}
+
+impl<const N: usize> Ord for SmallString<N> {
+    ghost cmp = { specs.cmp.text_cmp };
+
+    #[inline]
+    fn cmp(&self, other: &SmallString<N>) -> Ordering {
+        self.as_str().cmp(&other.as_str())
+    }
+}
+
+impl<const N: usize> Hash for SmallString<N> {
+    ghost hash = { specs.hash.text };
+
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl<const N: usize> Write for SmallString<N> {
+    ghost failed = { λ _. Some false };
+    ghost written = { λ it. Some it };
+
+    #[inline]
+    fn write_str(&mut self, text: &str) -> fmt::Result {
+        self.push_str(text);
+        Ok(())
+    }
+}
+
+impl<const N: usize> Display for SmallString<N> {
+    ghost shows = { λ it. Some (specs.fmt.exactly it) };
+
+    fn fmt_to<W: Write>(&self, f: &mut Formatter<'_, W>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        f.pad(self.as_str())
+    }
+}
+
+impl<const N: usize> Debug for SmallString<N> {
+    ghost fmt_gives = { specs.debug.Gives specs.debug.text };
+    ghost shows = { specs.debug.stated specs.debug.text };
+
+    fn fmt(&self, f: &mut Formatter<'_>) -> fmt::Result {
+        Debug::fmt(&self.as_str(), f)
+    }
+}

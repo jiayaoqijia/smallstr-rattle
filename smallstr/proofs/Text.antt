@@ -1,0 +1,208 @@
+-- Copyright 2026 The smallstr-rattle Authors
+-- SPDX-License-Identifier: GPL-3.0-only
+
+-- What the tactic leaves of the text. `past_first` and `char_range-prove` are those of Rattle's `String`
+-- (`library/std/proofs/Splicing.antt`, Copyright 2026 Anthropic PBC, Apache-2.0).
+from RattleGenerated.Prelude use ThisTarget
+mod Text ⦃this_target : ThisTarget⦄ where
+
+from Prim.Native.Nat use suc, zero, ℕ, ◌+◌, ◌-◌, ◌<◌, ◌≤◌
+from Rattle.core.specs.Lemmas.Text.Str use before_suffix, past_one, test_append, test_cut, test_in, test_out
+from Rattle.core.specs.Lemmas.Text.Utf8 use utf8_encode
+from Rattle.core.specs.Text.Str use IsBoundary, IsRange, is_utf8
+from Rattle.core.specs.Text.Utf8 use IsFirst, encode
+from Rattle.smallstr.crate.needs use
+    char_range-prove-goal, impl-SmallString-N-as_str-from_utf8_unchecked-requires-goal,
+    impl-SmallString-N-from_buf-invariant_of-result-goal, impl-SmallString-N-from_str-invariant_of-result-goal,
+    impl-SmallString-N-from_string-invariant_of-result-goal, impl-SmallString-N-insert_str-replace_between-requires-goal,
+    impl-SmallString-N-into_string-returns-goal, impl-SmallString-N-pop-invariant_of-self-goal,
+    impl-SmallString-N-pop-returns-goal, impl-SmallString-N-push-invariant_of-self-goal,
+    impl-SmallString-N-push_str-invariant_of-self-goal, impl-SmallString-N-remove-returns-goal,
+    impl-SmallString-N-replace_between-invariant_of-self-goal, impl-SmallString-N-replace_between-returns-goal,
+    impl-SmallString-N-truncate-invariant_of-self-goal
+from Rattle.core.specs.Lemmas.Traits.Clone use equal_clones
+from Rattle.smallvec.contracts use SmallVec-read-Hidden
+from Rattle.std.contracts use string-String-read-Hidden
+from Rattle.core.specs.Lemmas.Text.Str use test_ascii
+from Rattle.core.specs.Text.Utf8 use IsLast, IsUtf8, Takes
+from native.List use take-take, take_of_length-le
+from std.Option use Option, none, some
+from RattleGenerated.Prelude use true, inl, inr
+from native.List use drop, drop-drop, drop_left, length, lengths, take, take_left
+from std.List use List, [], append-nil, append_assoc, ◌++◌, ◌∷◌
+from std.Path use ap, refl, subst, sym, ◌∙◌, ◌≡◌
+
+pub past_first : (text : List ℕ) (start c : ℕ) (rest : List ℕ)
+    → start ≤ length text × (is_utf8 (drop start text) ≡ true)
+    → IsFirst (drop start text) c rest
+    → let len = length (encode c) in
+      (start + len + length rest ≡ length text)
+      × (is_utf8 (take len (drop start text)) ≡ true)
+      × (drop (start + len) text ≡ rest)
+      × (is_utf8 rest ≡ true)
+past_first text start c rest h first =
+    let parts = around (encode c) first.1 in
+    (parts.0, ap is_utf8 parts.1 ∙ test_in (utf8_encode c first.0), parts.2,
+      sym (ap is_utf8 first.1 ∙ past_one c rest first.0) ∙ h.1)
+  where
+    around : (middle : List ℕ)
+        → drop start text ≡ middle ++ rest
+        → (start + length middle + length rest ≡ length text)
+          × (take (length middle) (drop start text) ≡ middle)
+          × (drop (start + length middle) text ≡ rest)
+    around middle e = (grind only (lengths, ap length e, h.0), cc only (e, take_left middle rest),
+        cc only (e, drop_left middle rest, drop-drop (length middle) start text))
+
+pub char_range-prove {𝓁} : char_range-prove-goal {𝓁}
+char_range-prove it =
+    let text = it.args.text.now in
+    let start = it.args.start in
+    let at = it.split_at.ensures.fits in
+    let c = it.in-Some.field-0 in
+    let first : IsFirst (drop start text) c it.borrow-next.new = grind in
+    let past =
+      past_first text start c it.borrow-next.new
+        (at.0, (test_cut start text (test_in it.as_bytes.ensures.is_utf8) at).1) first in
+    let end : it.end.result ≡ length text - length it.borrow-next.new = grind in
+    let is_next : it.end.result ≡ start + length (encode c) = omega only (end, past.0) in
+    let left = ap (λ n. drop n text) is_next ∙ past.2 in
+    ((omega only is_next, at,
+        before_suffix text it.end.result (omega only end) (ap is_utf8 left ∙ past.3)),
+      left)
+
+-- ---- Building
+
+pub impl-SmallString-N-from_str-invariant_of-result {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-from_str-invariant_of-result-goal {𝓁}
+impl-SmallString-N-from_str-invariant_of-result _ known =
+    record { valid = grind (equal_clones, known.as_bytes-text.ensures.same, test_in known.as_bytes-text.ensures.is_utf8) }
+
+pub impl-SmallString-N-from_string-invariant_of-result {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-from_string-invariant_of-result-goal {𝓁}
+impl-SmallString-N-from_string-invariant_of-result _ known =
+    record { valid = ap is_utf8 (known.from_vec.ensures.value ∙ known.into_bytes.ensures.value)
+      ∙ test_in known.as_bytes.ensures.is_utf8 }
+
+pub impl-SmallString-N-from_buf-invariant_of-result {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-from_buf-invariant_of-result-goal {𝓁}
+impl-SmallString-N-from_buf-invariant_of-result _ known =
+    let v = rw known.in-Ok.is at known.from_utf8.ensures.value in
+    record { valid = ap is_utf8 known.from_buf.ensures.value ∙ test_in v.0 }
+
+pub impl-SmallString-N-as_str-from_utf8_unchecked-requires {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-as_str-from_utf8_unchecked-requires-goal {𝓁}
+impl-SmallString-N-as_str-from_utf8_unchecked-requires _ known =
+    subst IsUtf8 (sym known.as_slice.ensures.value) (test_out known.fields_of-self.bytes known.invariant_of-self.valid)
+
+-- ---- Adding
+
+pub impl-SmallString-N-push-invariant_of-self {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-push-invariant_of-self-goal {𝓁}
+impl-SmallString-N-push-invariant_of-self _ known =
+    let old = known.fields_of-self.bytes in
+    let c = known.args.ch in
+    record { valid = grind (known.push.ensures.value,
+      test_append old [ c ] known.invariant_of-self.valid (grind (test_ascii c [] known.if-ch-lt128.is))) }
+
+pub impl-SmallString-N-push_str-invariant_of-self {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-push_str-invariant_of-self-goal {𝓁}
+impl-SmallString-N-push_str-invariant_of-self _ known =
+    let old = known.fields_of-self.bytes in
+    let text = known.as_bytes-text.result.now in
+    let app = known.extend_from_slice.ensures.value in
+    let e : app.0 ≡ text = equal_clones text app.0 app.1 in
+    record { valid = ap is_utf8 (app.2 ∙ ap (λ l. old ++ l) e)
+      ∙ test_append old text known.invariant_of-self.valid (test_in (subst IsUtf8 (sym known.as_bytes-text.ensures.same) known.as_bytes-text.ensures.is_utf8)) }
+
+-- ---- Taking away
+
+took_front : (text : List ℕ) (found : Option ℕ) (rest : List ℕ)
+    → Takes IsLast text found rest
+    → take (length rest) text ≡ rest
+took_front _ (some c) rest took = cc only (took.1, take_left rest (encode c))
+took_front _ none rest took = cc only (took.0, take_of_length-le rest {i = length rest} omega)
+
+pub impl-SmallString-N-pop-returns {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-pop-returns-goal {𝓁}
+impl-SmallString-N-pop-returns _ known =
+    grind (took_front known.args.self.old known.next_back-last.result known.borrow-next_back.new grind)
+
+pub impl-SmallString-N-pop-invariant_of-self {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-pop-invariant_of-self-goal {𝓁}
+impl-SmallString-N-pop-invariant_of-self _ known =
+    record { valid = grind (test_in known.as_bytes.ensures.is_utf8,
+      took_front known.args.self.old known.next_back-last.result known.borrow-next_back.new grind) }
+
+pub impl-SmallString-N-truncate-invariant_of-self {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-truncate-invariant_of-self-goal {𝓁}
+impl-SmallString-N-truncate-invariant_of-self _ known =
+    record { valid = grind (test_cut known.args.len known.as_str.result.now grind known.split_at.ensures.fits).0 }
+
+-- ---- Splicing
+
+spliced_text : (old new : List ℕ) (start end : ℕ)
+    → IsRange old start end
+    → is_utf8 old ≡ true
+    → is_utf8 new ≡ true
+    → is_utf8 ((take start old ++ new) ++ drop end old) ≡ true
+spliced_text old new start end range h k =
+    test_append (take start old ++ new) (drop end old)
+      (test_append (take start old) new (test_cut start old h range.1).0 k)
+      (test_cut end old h range.2).1
+
+-- The bytes after `split_off`, `truncate` and the two appends.
+spliced_bytes : (old t1 t2 t3 new tail sl text c1 c2 : List ℕ) (start end : ℕ) → start ≤ end
+    → t1 ≡ take end old → tail ≡ drop end old → t2 ≡ take start t1 → sl ≡ tail
+    → c1 ≡ text → c2 ≡ sl → t3 ≡ t2 ++ c1 → new ≡ t3 ++ c2
+    → new ≡ (take start old ++ text) ++ drop end old
+spliced_bytes old t1 t2 t3 new tail sl text c1 c2 start end le e1 e2 e3 e4 e5 e6 e7 e8 =
+    let front : t2 ≡ take start old = e3 ∙ ap (take start) e1 ∙ take-take start end old ∙ ap (λ m. take m old) (omega (le)) in
+    e8 ∙ ap (λ l. l ++ c2) (e7 ∙ ap (λ a. a ++ c1) front ∙ ap (λ l. take start old ++ l) e5)
+      ∙ ap (λ l. (take start old ++ text) ++ l) (e6 ∙ e4 ∙ e2)
+
+pub impl-SmallString-N-replace_between-returns {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-replace_between-returns-goal {𝓁}
+impl-SmallString-N-replace_between-returns _ known =
+    let old = known.fields_of-self.bytes in
+    let one = known.extend_from_slice.ensures.value in
+    let two = known.extend_from_slice-2.ensures.value in
+    let r = spliced_bytes old known.borrow-split_off.new known.borrow-truncate.new known.borrow-extend_from_slice.new
+      known.borrow-extend_from_slice-2.new known.split_off-tail.result known.as_slice.result.now known.args.text.now
+      one.0 two.0 known.args.start known.args.end known.requires.0.0 known.split_off-tail.ensures.front
+      known.split_off-tail.ensures.rest known.truncate.ensures.keeps known.as_slice.ensures.value
+      (equal_clones known.args.text.now one.0 one.1) (equal_clones known.as_slice.result.now two.0 two.1) one.2 two.2 in
+    known.end-self ∙ ap (λ b. b) r
+      ∙ ap (λ b. (take known.args.start b ++ known.args.text.now) ++ drop known.args.end b) (sym known.fields_of-self.is)
+
+pub impl-SmallString-N-replace_between-invariant_of-self {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-replace_between-invariant_of-self-goal {𝓁}
+impl-SmallString-N-replace_between-invariant_of-self _ known =
+    let old = known.fields_of-self.bytes in
+    let one = known.extend_from_slice.ensures.value in
+    let two = known.extend_from_slice-2.ensures.value in
+    let r = spliced_bytes old known.borrow-split_off.new known.borrow-truncate.new known.borrow-extend_from_slice.new
+      known.borrow-extend_from_slice-2.new known.split_off-tail.result known.as_slice.result.now known.args.text.now
+      one.0 two.0 known.args.start known.args.end known.requires.0.0 known.split_off-tail.ensures.front
+      known.split_off-tail.ensures.rest known.truncate.ensures.keeps known.as_slice.ensures.value
+      (equal_clones known.args.text.now one.0 one.1) (equal_clones known.as_slice.result.now two.0 two.1) one.2 two.2 in
+    let range = rw known.fields_of-self.is at known.requires.0 in
+    record { valid = ap is_utf8 r ∙ spliced_text old known.args.text.now known.args.start
+      known.args.end range known.invariant_of-self.valid known.requires.1 }
+
+pub impl-SmallString-N-insert_str-replace_between-requires {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-insert_str-replace_between-requires-goal {𝓁}
+impl-SmallString-N-insert_str-replace_between-requires _ known =
+    let at = known.split_at.ensures.fits in
+    ((omega, grind, grind), ap is_utf8 known.as_bytes-text.ensures.same ∙ test_in known.as_bytes-text.ensures.is_utf8)
+
+pub impl-SmallString-N-remove-returns {𝓁} : ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-remove-returns-goal {𝓁}
+impl-SmallString-N-remove-returns _ known =
+    let old = known.args.self.old in
+    let found = known.char_range-removed in
+    (drop found.result.1 known.as_str.result.now,
+      (found.ensures.first.0, cc only (found.ensures.first.1, known.as_str.ensures.value)),
+      cc only (known.replace_between.ensures.value, known.as_str.ensures.value, append-nil (take known.args.idx old)))
+
+-- ---- Into a `String`
+
+pub impl-SmallString-N-into_string-returns {𝓁} : ⦃the-string-String-read : string-String-read-Hidden {𝓁}⦄ ⦃the-SmallVec-read : SmallVec-read-Hidden {𝓁}⦄ → impl-SmallString-N-into_string-returns-goal {𝓁}
+impl-SmallString-N-into_string-returns _ known =
+    let bytes = known.fields_of-self.bytes in
+    let good : IsUtf8 known.into_vec.result =
+      subst IsUtf8 (sym known.into_vec.ensures.value) (test_out bytes known.invariant_of-self.valid) in
+    elim known.match-from_utf8.branch [
+      | inl way ↦
+          let v = rw way.in-Ok.is at known.from_utf8.ensures.value in
+          way.value-2-is ∙ v.1 ∙ known.into_vec.ensures.value ∙ sym known.fields_of-self.is
+      | inr way ↦
+          let v = rw way.in-Err.is at known.from_utf8.ensures.value in
+          absurd (v good)
+    ]

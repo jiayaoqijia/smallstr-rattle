@@ -1,0 +1,12 @@
+{
+  "name": "smallstr-rattle",
+  "version": "0.1.0",
+  "description": "Use smallstr-rattle, proved small strings for Rattle, with the interface of the Rust crate smallstr: SmallString<N>, a UTF-8 string that keeps up to N bytes in place and moves to the heap only when it needs more, with push, push_str, pop, truncate, insert, insert_str, remove, clear, from_str, from_string, from_buf and into_string. Use when Rattle code wants short strings without allocation, or a proof has to say which text such a string holds.",
+  "author": {
+    "name": "jiayaoqijia",
+    "url": "https://github.com/jiayaoqijia"
+  },
+  "license": "GPL-3.0-only",
+  "homepage": "https://github.com/jiayaoqijia/smallstr-rattle",
+  "repository": "https://github.com/jiayaoqijia/smallstr-rattle"
+}

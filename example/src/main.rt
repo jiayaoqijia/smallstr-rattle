@@ -1,0 +1,48 @@
+// Copyright 2026 The smallstr-rattle Authors
+// SPDX-License-Identifier: GPL-3.0-only
+
+//! Builds a few short names in place, edits them, and proves something about a function that does.
+
+#![targets("x86_64-linux")]
+
+use smallstr::SmallString;
+
+/// A name and a suffix, joined, keep the name in front: the contract says what the bytes are, and that the result
+/// is UTF-8, for every text.
+pub fn tagged(name: &str, tag: &str) -> SmallString<16>
+    ensures { result ≡ (name.now ++ [ 0x2d ]) ++ tag.now }
+{
+    let mut s = SmallString::from_str(name);
+    s.push('-');
+    s.push_str(tag);
+    s
+}
+
+/// What `from_str` and then `into_string` give is the text again.
+pub fn same_text(text: &str) -> bool
+    ensures { result ≡ true }
+{
+    let s: SmallString<8> = SmallString::from_str(text);
+    let back = s.into_string();
+    back.as_bytes() == text.as_bytes()
+}
+
+#[unconfined]
+fn main() {
+    let mut name = tagged("crate", "v1");
+    println!("{} ({} bytes, in place: {})", name, name.len(), !name.spilled());
+    name.insert_str(0, "small-");
+    println!("{} ({} bytes, in place: {})", name, name.len(), !name.spilled());
+    name.push_str(" and longer than sixteen bytes");
+    println!("{} (in place: {})", name, !name.spilled());
+    name.truncate(11);
+    let last = name.pop();
+    println!("{} after dropping {:?}", name, last);
+    let e = name.remove(0);
+    println!("{} after removing {:?}", name, e);
+    let mut euro: SmallString<4> = SmallString::new();
+    euro.push('€');
+    println!("{} is {} bytes", euro, euro.len());
+    assert!(same_text("") && same_text("short") && same_text("ünïcödé text that spills"));
+    println!("every text read back");
+}
